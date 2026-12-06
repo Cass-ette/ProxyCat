@@ -30,6 +30,44 @@ func TestWebsiteURL(t *testing.T) {
 	}
 }
 
+func TestWebDAVProbeChecksResourceWithoutCredentialsOrProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	for _, test := range []struct {
+		status  int
+		outcome string
+	}{{207, "webdavResponded"}, {401, "authenticationRequired"}, {403, "webdavForbidden"}, {405, "webdavPath"}, {302, "redirect"}} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "PROPFIND" || r.URL.Path != "/dav" || r.Header.Get("Depth") != "0" || r.Header.Get("Authorization") != "" {
+				t.Errorf("unexpected request: %s %s %v", r.Method, r.URL.Path, r.Header)
+			}
+			w.Header().Set("Location", "/not-followed")
+			w.WriteHeader(test.status)
+		}))
+		result, err := CheckWebDAV(context.Background(), "webdav"+strings.TrimPrefix(server.URL, "http")+"/dav")
+		server.Close()
+		if err != nil || result.Outcome != test.outcome || result.StatusCode != test.status || result.Route != "webdavProbe" {
+			t.Fatalf("HTTP %d: %+v, %v", test.status, result, err)
+		}
+	}
+}
+
+func TestWebDAVProxyAppsOnlyReportsMatchingLocalProxyEntries(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"connections":[
+			{"metadata":{"host":"NAS.local.","destinationPort":5005,"type":"HTTPS","process":"Client"}},
+			{"metadata":{"host":"nas.local","destinationPort":5005,"type":"Tun","process":"TunnelOnly"}},
+			{"metadata":{"host":"nas.local","destinationPort":80,"type":"HTTP","process":"OtherPort"}},
+			{"metadata":{"host":"other.local","destinationPort":5005,"type":"Socks5","process":"OtherHost"}}
+		]}`)
+	}))
+	defer server.Close()
+	result := &WebsiteResult{Host: "nas.local:5005", Scheme: "http"}
+	NewClient(server.URL).FindWebDAVProxyApps(context.Background(), result)
+	if strings.Join(result.ProxyApps, ",") != "Client" {
+		t.Fatalf("unexpected matching apps: %v", result.ProxyApps)
+	}
+}
+
 func TestWebsiteDiagnosticRejectsChangedProxyPort(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/configs" {

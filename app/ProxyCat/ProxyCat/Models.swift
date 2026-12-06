@@ -440,6 +440,9 @@ struct WebsiteCheckResult: Codable {
     let mode: String
     let observedAt: String
 
+    private(set) var proxyApps: [String]? = nil
+    var isWebDAVProbe: Bool { route == "webdavProbe" }
+
     var routeLabel: String {
         switch route {
         case "proxy": return "代理 · \(ProxyDisplay.name(node))"
@@ -459,6 +462,12 @@ struct WebsiteCheckResult: Codable {
 
     var outcomeLabel: String {
         switch outcome {
+        case "dnsFailed": return "无法解析设备名。可以用设备的 IP 地址重试。"
+        case "portRefused": return "连接被拒绝。请检查设备上的 WebDAV 服务和端口。"
+        case "webdavResponded": return "WebDAV 服务已响应（HTTP 207）。"
+        case "authenticationRequired": return "服务器已响应，需要在 WebDAV 客户端登录（HTTP 401）。"
+        case "webdavForbidden": return "服务器已响应，但拒绝访问（HTTP 403）。"
+        case "webdavPath": return "服务器已响应（HTTP \(statusCode)）。请检查地址路径和 WebDAV 服务设置。"
         case "responded": return "收到网页响应（HTTP \(statusCode)）"
         case "redirect": return "收到跳转响应（HTTP \(statusCode)，未跟随跳转）"
         case "denied": return "访问受限（HTTP \(statusCode)），不能据此判断节点断线"
@@ -473,7 +482,10 @@ struct WebsiteCheckResult: Codable {
         }
     }
 
-    var summary: String { "这次检测\(route == "unknown" ? "路径未确认" : "走\(routeLabel)")，\(reason)；\(outcomeLabel)。" }
+    var summary: String {
+        if isWebDAVProbe { return outcomeLabel }
+        return "这次检测\(route == "unknown" ? "路径未确认" : "走\(routeLabel)")，\(reason)；\(outcomeLabel)。"
+    }
     var connectionFailed: Bool { ["timeout", "connectionFailed", "tlsFailed", "tunnelFailed"].contains(outcome) }
 
     func verifiesPreference(host expectedHost: String, route expectedRoute: String) -> Bool {

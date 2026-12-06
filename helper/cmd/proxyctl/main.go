@@ -365,12 +365,21 @@ func run(args []string, stdout io.Writer, stderr io.Writer) int {
 			return 1
 		}
 		return 0
-	case "website-check":
+	case "website-check", "webdav-check":
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "website-check requires a URL")
 			return 2
 		}
-		result, err := runtimeController().CheckWebsite(context.Background(), args[1])
+		var result *controller.WebsiteResult
+		var err error
+		if args[0] == "webdav-check" || controller.IsWebDAVAddress(args[1]) {
+			result, err = controller.CheckWebDAV(context.Background(), args[1])
+			if err == nil {
+				runtimeController().FindWebDAVProxyApps(context.Background(), result)
+			}
+		} else {
+			result, err = runtimeController().CheckWebsite(context.Background(), args[1])
+		}
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 2
@@ -676,6 +685,7 @@ func printHelp(w io.Writer) {
 	fmt.Fprintln(w, "  proxyctl proxy-delay <name> [--json]")
 	fmt.Fprintln(w, "  proxyctl test")
 	fmt.Fprintln(w, "  proxyctl website-check <url> [--json]")
+	fmt.Fprintln(w, "  proxyctl webdav-check <url> [--json]")
 	fmt.Fprintln(w, "  proxyctl connections [--json]")
 	fmt.Fprintln(w, "  proxyctl connections prepare")
 	fmt.Fprintln(w, "  proxyctl self-update [--json] [--check-only]")

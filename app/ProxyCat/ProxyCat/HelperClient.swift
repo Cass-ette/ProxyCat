@@ -192,7 +192,7 @@ actor HelperClient {
                         if process.terminationStatus == 0 || (allowFailureOutput && !data.isEmpty) {
                             result = .success(data)
                         } else {
-                            let commandName = args.first == "website-check" ? "website-check" : args.joined(separator: " ")
+                            let commandName = args.first == "website-check" || args.first == "webdav-check" ? (args.first ?? "") : args.joined(separator: " ")
                             let message = stderr.isEmpty
                                 ? "proxyctl \(commandName) exited with status \(process.terminationStatus)"
                                 : stderr
@@ -201,7 +201,7 @@ actor HelperClient {
                         continuation.resume(returning: result)
                     } catch {
                         let nsError = error as NSError
-                        let commandName = args.first == "website-check" ? "website-check" : args.joined(separator: " ")
+                        let commandName = args.first == "website-check" || args.first == "webdav-check" ? (args.first ?? "") : args.joined(separator: " ")
                         let message = "proxyctl \(commandName): \(error.localizedDescription) (\(nsError.domain) \(nsError.code))"
                         os_log("command: %{public}@", message)
                         continuation.resume(returning: .failure(.executionFailed(message)))
@@ -361,8 +361,8 @@ actor HelperClient {
         await runCommand(["tun", "uninstall-helper"]).map { _ in () }
     }
 
-    func checkWebsite(_ input: String) async -> Result<WebsiteCheckResult, HelperError> {
-        let result = await runCommand(["website-check", input, "--json"])
+    func checkWebsite(_ input: String, webDAV: Bool = false) async -> Result<WebsiteCheckResult, HelperError> {
+        let result = await runCommand([webDAV ? "webdav-check" : "website-check", input, "--json"])
         return result.flatMap { data in
             do { return .success(try JSONDecoder().decode(WebsiteCheckResult.self, from: data)) }
             catch { return .failure(.decodingFailed(error)) }

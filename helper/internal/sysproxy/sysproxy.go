@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -52,6 +53,12 @@ func Enable(port int) error {
 	host := "127.0.0.1"
 	portStr := strconv.Itoa(port)
 
+	// Prepare exceptions on every service before enabling proxy capture.
+	for _, svc := range services {
+		if err := ensureLocalBypass(ctx, svc); err != nil {
+			return fmt.Errorf("preserve local network access for %s: %w", svc, err)
+		}
+	}
 	for _, svc := range services {
 		// Set HTTP proxy
 		if err := runNetworksetup(ctx, "-setwebproxy", svc, host, portStr); err != nil {
@@ -68,6 +75,27 @@ func Enable(port int) error {
 	}
 
 	return nil
+}
+
+func ensureLocalBypass(ctx context.Context, service string) error {
+	output, err := networksetupOutput(ctx, "-getproxybypassdomains", service)
+	if err != nil {
+		return err
+	}
+	var domains []string
+	if output != "There aren't any bypass domains set on "+service+"." && output != "" {
+		domains = strings.Split(output, "\n")
+	}
+	originalCount := len(domains)
+	for _, entry := range []string{"localhost", "127.0.0.0/8", "::1", "*.local", "<local>", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fe80::/10", "fc00::/7"} {
+		if !slices.ContainsFunc(domains, func(domain string) bool { return strings.EqualFold(strings.TrimSpace(domain), entry) }) {
+			domains = append(domains, entry)
+		}
+	}
+	if len(domains) == originalCount {
+		return nil
+	}
+	return runNetworksetup(ctx, append([]string{"-setproxybypassdomains", service}, domains...)...)
 }
 
 // Disable disables system proxy.
@@ -175,16 +203,21 @@ func disable(ctx context.Context) error {
 }
 
 func runNetworksetup(ctx context.Context, args ...string) error {
+	_, err := networksetupOutput(ctx, args...)
+	return err
+}
+
+func networksetupOutput(ctx context.Context, args ...string) (string, error) {
 	output, err := exec.CommandContext(ctx, "networksetup", args...).CombinedOutput()
 	message := strings.TrimSpace(string(output))
 	if err != nil {
-		return fmt.Errorf("%w: %s", errors.Join(err, ctx.Err()), message)
+		return "", fmt.Errorf("%w: %s", errors.Join(err, ctx.Err()), message)
 	}
 	// networksetup can report configuration errors with a zero exit status.
 	if strings.Contains(message, "Error:") {
-		return errors.New(message)
+		return "", errors.New(message)
 	}
-	return nil
+	return message, nil
 }
 
 // GetStatus returns the current system proxy status.

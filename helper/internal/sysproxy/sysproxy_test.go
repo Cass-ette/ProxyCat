@@ -23,6 +23,28 @@ func fakeNetworksetup(t *testing.T, script string) string {
 	return logPath
 }
 
+func TestLocalBypassPreservesExistingExceptions(t *testing.T) {
+	logPath := fakeNetworksetup(t, `
+if [ "$1" = "-getproxybypassdomains" ]; then
+    printf 'example.internal\n*.LOCAL\n'
+    exit 0
+fi
+printf '%s\n' "$@" > "$PROXYCAT_TEST_COMMAND_LOG"
+`)
+	if err := ensureLocalBypass(context.Background(), "USB LAN"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if !strings.HasPrefix(got, "-setproxybypassdomains\nUSB LAN\nexample.internal\n*.LOCAL\n") ||
+		strings.Contains(got, "\n*.local\n") || !strings.Contains(got, "\n192.168.0.0/16\n") {
+		t.Fatalf("unexpected exceptions: %s", got)
+	}
+}
+
 func TestDisableCleansAllServicesAfterFailure(t *testing.T) {
 	logPath := fakeNetworksetup(t, `
 if [ "$1" = "-listallnetworkservices" ]; then
