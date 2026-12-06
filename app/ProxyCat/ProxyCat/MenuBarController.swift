@@ -168,7 +168,7 @@ class MenuBarController: NSObject, NSWindowDelegate, NSPopoverDelegate {
         if websiteWindow == nil {
             let controller = NSHostingController(rootView: WebsiteCheckView(viewModel: viewModel))
             let window = NSWindow(contentViewController: controller)
-            window.title = "ProxyCat · 网站检查"
+            window.title = "ProxyCat · 连接检查"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.isReleasedWhenClosed = false
             window.setContentSize(NSSize(width: 560, height: 640))

@@ -60,7 +60,7 @@ struct MenuContentView: View {
                         .font(.system(size: 11))
                         .padding(.horizontal, 16).padding(.vertical, 8)
                     }
-                    MenuButton("有网站打不开？点这里", icon: "globe") { onShowWebsiteCheck() }
+                    MenuButton("连接打不开？点这里", icon: "globe") { onShowWebsiteCheck() }
                         .font(.system(size: 11, weight: .regular))
                         .foregroundColor(.secondary)
                     MenuButton("连接记录", icon: "list.bullet.rectangle") { onShowConnections() }
@@ -290,7 +290,7 @@ struct MenuContentView: View {
             if viewModel.coreRunning && viewModel.corePID > 0 {
                 StatusRow(label: "进程", value: String(viewModel.corePID))
             }
-            StatusRow(label: "系统代理", value: viewModel.systemProxyEnabled ? "已开启" : "已关闭")
+            StatusRow(label: "系统代理", value: viewModel.systemProxyStatusReadable == true ? (viewModel.systemProxyEnabled ? "已开启" : "已关闭") : "未确认")
             StatusRow(label: "TUN", value: viewModel.tunEnabled ? "已开启" : "已关闭")
             StatusRow(label: "代理模式", value: modeLabel(viewModel.currentMode))
             if !viewModel.tunDevice.isEmpty {
@@ -304,6 +304,9 @@ struct MenuContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("系统代理")
+                if viewModel.systemProxyStatusReadable == false {
+                    Text("状态未确认").foregroundColor(.secondary)
+                }
                 Spacer()
                 Toggle("系统代理", isOn: Binding(
                     get: { viewModel.systemProxyEnabled },
@@ -337,6 +340,12 @@ struct MenuContentView: View {
             .font(.system(size: 12))
             .padding(.horizontal, 16)
             .help("接管应用流量，仍按所选模式分流；首次安装系统助手需管理员授权。")
+
+            if viewModel.systemProxyStatusReadable == true && !viewModel.systemProxyEnabled && !viewModel.tunEnabled && viewModel.coreRunning {
+                Text("本地代理仍可用，主动使用代理的应用可继续连接。")
+                    .font(.caption).foregroundColor(.secondary)
+                    .padding(.horizontal, 16)
+            }
 
             if viewModel.isChangingTUN {
                 TUNTransitionView(progress: viewModel.tunProgress,

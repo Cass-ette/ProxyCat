@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -55,6 +56,15 @@ rules: ["DOMAIN,example.cn,DIRECT", "MATCH,Main"]
 	}
 	if cfg["tun"].(map[string]interface{})["auto-route"] != true {
 		t.Fatal("TUN routing is not enabled")
+	}
+	excluded := cfg["tun"].(map[string]interface{})["route-exclude-address"].([]interface{})
+	for _, subnet := range []string{"192.168.0.0/16", "224.0.0.0/4", "fe80::/10", "ff00::/8"} {
+		if !slices.Contains(excluded, interface{}(subnet)) {
+			t.Errorf("missing local network exclusion %s", subnet)
+		}
+	}
+	if filters := dns["fake-ip-filter"].([]interface{}); !slices.Contains(filters, interface{}("+.local")) {
+		t.Fatalf("missing local DNS filter: %v", filters)
 	}
 	if _, err := configuration([]byte("[]"), "token", "", nil); err == nil {
 		t.Fatal("invalid configuration accepted")

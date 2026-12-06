@@ -47,7 +47,7 @@ class StatusViewModel: ObservableObject {
     @Published private(set) var isRecoveringDiagnosis = false
     private var networkFeedbackRevision: UInt64 = 0
     private var coreStatusReadable: Bool?
-    private var systemProxyStatusReadable: Bool?
+    @Published private(set) var systemProxyStatusReadable: Bool?
     private var modeStatusReadable: Bool?
     private var proxyGroupsReadable: Bool?
     @Published var proxyDelays: [String: ProxyDelayResult] = [:]
@@ -264,7 +264,6 @@ class StatusViewModel: ObservableObject {
             systemProxyEnabled = status.socksEnabled || status.httpEnabled || status.httpsEnabled
         case .failure:
             systemProxyStatusReadable = false
-            systemProxyEnabled = false
         }
         invalidateChangedFeedback()
 
@@ -451,8 +450,10 @@ class StatusViewModel: ObservableObject {
         // instead of relying on refreshStatus(), which skips overlapping work.
         switch await helper.getSystemProxyStatus() {
         case .success(let status):
+            systemProxyStatusReadable = true
             systemProxyEnabled = status.socksEnabled || status.httpEnabled || status.httpsEnabled
         case .failure(let error):
+            systemProxyStatusReadable = false
             lastError = "无法确认系统代理状态：\(error.localizedDescription)"
             return
         }
@@ -546,6 +547,16 @@ class StatusViewModel: ObservableObject {
         let result = await helper.disableSystemProxy()
         if case .failure(let error) = result {
             lastError = "Disable proxy failed: \(error.localizedDescription)"
+        }
+        switch await helper.getSystemProxyStatus() {
+        case .success(let status):
+            systemProxyStatusReadable = true
+            systemProxyEnabled = status.socksEnabled || status.httpEnabled || status.httpsEnabled
+            if systemProxyEnabled, case .success = result {
+                lastError = "macOS 仍报告系统代理已开启。"
+            }
+        case .failure:
+            systemProxyStatusReadable = false
         }
         await refreshStatus()
     }
@@ -695,7 +706,7 @@ class StatusViewModel: ObservableObject {
         }
     }
 
-    func checkWebsite(_ input: String) async {
+    func checkWebsite(_ input: String, webDAV: Bool = false) async {
         guard !isSavingWebsitePreference, !isCheckingWebsite, !isUpdatingSubscription else { return }
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -705,7 +716,7 @@ class StatusViewModel: ObservableObject {
         websiteResult = nil
         websiteCheckError = nil
         defer { isCheckingWebsite = false }
-        switch await helper.checkWebsite(trimmed) {
+        switch await helper.checkWebsite(trimmed, webDAV: webDAV) {
         case .success(let result): websiteResult = result
         case .failure(let error): websiteCheckError = error.localizedDescription
         }

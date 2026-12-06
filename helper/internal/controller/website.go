@@ -12,13 +12,15 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
-// WebsiteResult describes exactly one GET through the configured local HTTP
-// proxy. Route fields are only populated from a connection owning our socket.
+// WebsiteResult describes one HTTP probe. Website route evidence is only
+// populated from a connection owning our socket.
 type WebsiteResult struct {
 	Host        string   `json:"host"`
 	Scheme      string   `json:"scheme"`
@@ -33,6 +35,7 @@ type WebsiteResult struct {
 	Group       string   `json:"group"`
 	Mode        string   `json:"mode"`
 	ObservedAt  string   `json:"observedAt"`
+	ProxyApps   []string `json:"proxyApps,omitempty"`
 }
 
 type connectionPort string
@@ -114,6 +117,102 @@ func websiteURL(input string) (*url.URL, error) {
 
 func (c *Client) CheckWebsite(ctx context.Context, input string) (*WebsiteResult, error) {
 	return c.checkWebsite(ctx, input, 0)
+}
+
+func IsWebDAVAddress(input string) bool {
+	input = strings.ToLower(strings.TrimSpace(input))
+	return strings.HasPrefix(input, "webdav://") || strings.HasPrefix(input, "webdavs://") ||
+		strings.HasPrefix(input, "dav://") || strings.HasPrefix(input, "davs://")
+}
+
+// CheckWebDAV uses the system network path without an explicit HTTP proxy.
+// An active TUN can still intercept this probe, so it doesn't assert a route.
+func CheckWebDAV(ctx context.Context, input string) (*WebsiteResult, error) {
+	input = strings.TrimSpace(input)
+	if IsWebDAVAddress(input) {
+		scheme, rest, _ := strings.Cut(input, "://")
+		if strings.HasSuffix(strings.ToLower(scheme), "s") {
+			input = "https://" + rest
+		} else {
+			input = "http://" + rest
+		}
+	}
+	u, err := websiteURL(input)
+	if err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	result := &WebsiteResult{Host: u.Host, Scheme: u.Scheme, Route: "webdavProbe", Chains: []string{}, ObservedAt: started.UTC().Format(time.RFC3339)}
+	defer func() { result.ElapsedMS = time.Since(started).Milliseconds() }()
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	transport := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	defer transport.CloseIdleConnections()
+	// Depth zero verifies only the selected resource. RoundTrip sends one
+	// request without cookies, credentials or redirect handling.
+	req, err := http.NewRequestWithContext(ctx, "PROPFIND", u.String(), nil)
+	if err != nil {
+		return nil, errors.New("无法读取 WebDAV 地址")
+	}
+	req.Header.Set("Depth", "0")
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		var dnsErr *net.DNSError
+		switch {
+		case errors.As(err, &dnsErr):
+			result.Outcome = "dnsFailed"
+		case errors.Is(err, syscall.ECONNREFUSED):
+			result.Outcome = "portRefused"
+		default:
+			result.Outcome = websiteError(err, "connection")
+		}
+		return result, nil
+	}
+	defer resp.Body.Close()
+	result.StatusCode = resp.StatusCode
+	result.Outcome = "httpError"
+	switch {
+	case resp.StatusCode == http.StatusMultiStatus:
+		result.Outcome = "webdavResponded"
+	case resp.StatusCode == http.StatusUnauthorized:
+		result.Outcome = "authenticationRequired"
+	case resp.StatusCode == http.StatusForbidden:
+		result.Outcome = "webdavForbidden"
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented:
+		result.Outcome = "webdavPath"
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		result.Outcome = "redirect"
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		result.Outcome = "responded"
+	}
+	return result, nil
+}
+
+// FindWebDAVProxyApps reports active, explicitly proxied connections to the
+// same host and port. This snapshot is separate from the probe's own result.
+func (c *Client) FindWebDAVProxyApps(ctx context.Context, result *WebsiteResult) {
+	host, port, err := net.SplitHostPort(result.Host)
+	if err != nil {
+		host, port = strings.Trim(result.Host, "[]"), "80"
+		if result.Scheme == "https" {
+			port = "443"
+		}
+	}
+	snapshot, err := c.GetConnections(ctx)
+	if err != nil {
+		return
+	}
+	for _, conn := range snapshot.Connections {
+		switch strings.ToLower(conn.Inbound) {
+		case "http", "https", "socks4", "socks5":
+		default:
+			continue
+		}
+		if strings.EqualFold(strings.TrimSuffix(conn.Host, "."), strings.TrimSuffix(host, ".")) && conn.DestinationPort == port && conn.App != "" && !slices.Contains(result.ProxyApps, conn.App) {
+			result.ProxyApps = append(result.ProxyApps, conn.App)
+		}
+	}
+	slices.Sort(result.ProxyApps)
 }
 
 // CheckWebsiteAtPort refuses a different listener if a handoff changes the
