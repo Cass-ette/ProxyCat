@@ -783,11 +783,15 @@ class StatusViewModel: ObservableObject {
     func testProxyDelays() async {
         guard !isSavingWebsitePreference, !isRecoveringDiagnosis, !isTestingDelays, !isChangingTUN, !isChangingMode, !isBootstrapping else { return }
         isTestingDelays = true
+        proxyDelays = [:]
         defer { isTestingDelays = false }
         let revision = networkFeedbackRevision
         let context = networkFeedbackContext
 
-        let result = await helper.testProxyDelays()
+        let result = await helper.testProxyDelays { [weak self] delays in
+            guard let self, revision == self.networkFeedbackRevision, context == self.networkFeedbackContext else { return }
+            self.proxyDelays.merge(delays) { _, latest in latest }
+        }
         guard revision == networkFeedbackRevision, context == networkFeedbackContext else { return }
         switch result {
         case .success(let delays):
@@ -1099,6 +1103,7 @@ class StatusViewModel: ObservableObject {
 
     private func invalidateNetworkFeedback() {
         networkFeedbackRevision &+= 1
+        if isTestingDelays { proxyDelays = [:] }
         websiteContext = ""
         lastMaintenanceRefresh = nil
         if diagnoseReport != nil || isDiagnosing { diagnosisNeedsRefresh = true }

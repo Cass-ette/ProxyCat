@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cass-ette/ProxyCat/helper/internal/config"
@@ -325,7 +326,7 @@ func run(args []string, stdout io.Writer, stderr io.Writer) int {
 		case "list":
 			return runGroupsJSON(stdout, stderr, jsonOutput)
 		case "delay":
-			return runGroupsDelay(stdout, stderr, jsonOutput)
+			return runGroupsDelay(stdout, stderr, jsonOutput, containsArg(args[2:], "--stream"))
 		case "select":
 			if len(args) < 4 {
 				fmt.Fprintf(stderr, "groups select requires <group> <proxy>\n")
@@ -1128,7 +1129,7 @@ type proxyDelayResult struct {
 	Error string `json:"error,omitempty"`
 }
 
-func runGroupsDelay(stdout io.Writer, stderr io.Writer, jsonOutput bool) int {
+func runGroupsDelay(stdout io.Writer, stderr io.Writer, jsonOutput, stream bool) int {
 	client := runtimeController()
 	groups, err := client.GetProxyGroups()
 	if err != nil {
@@ -1141,24 +1142,59 @@ func runGroupsDelay(stdout io.Writer, stderr io.Writer, jsonOutput bool) int {
 		groupNames[name] = true
 	}
 
-	results := make(map[string]proxyDelayResult)
-	const testURL = "http://www.gstatic.com/generate_204"
-	const timeoutMS = 5000
+	nodes := make(map[string]bool)
 	for _, group := range groups {
 		for _, proxy := range group.All {
-			if isDelaySkippedProxy(proxy, groupNames) {
-				continue
+			if !isDelaySkippedProxy(proxy, groupNames) {
+				nodes[proxy] = true
 			}
-			if _, exists := results[proxy]; exists {
-				continue
-			}
-			delay, err := client.TestProxyDelay(proxy, testURL, timeoutMS)
-			if err != nil {
-				results[proxy] = proxyDelayResult{Error: err.Error()}
-				continue
-			}
-			results[proxy] = proxyDelayResult{Delay: delay}
 		}
+	}
+	type measurement struct {
+		name   string
+		result proxyDelayResult
+	}
+	jobs := make(chan string, len(nodes))
+	for name := range nodes {
+		jobs <- name
+	}
+	close(jobs)
+	completed := make(chan measurement, len(nodes))
+	var workers sync.WaitGroup
+	for range min(6, len(nodes)) {
+		workers.Go(func() {
+			for name := range jobs {
+				delay, err := client.TestProxyDelay(name, proxyDelayTestURL, 5000)
+				result := proxyDelayResult{Delay: delay}
+				if err != nil {
+					result.Error = err.Error()
+				}
+				completed <- measurement{name, result}
+			}
+		})
+	}
+	go func() {
+		workers.Wait()
+		close(completed)
+	}()
+	results := make(map[string]proxyDelayResult, len(nodes))
+	encoder := json.NewEncoder(stdout)
+	for item := range completed {
+		results[item.name] = item.result
+		if stream {
+			if err := encoder.Encode(map[string]proxyDelayResult{item.name: item.result}); err != nil {
+				fmt.Fprintf(stderr, "encode proxy delay: %v\n", err)
+				return 1
+			}
+		}
+	}
+	if stream {
+		// A final newline-delimited object also covers an empty node list.
+		if err := encoder.Encode(map[string]proxyDelayResult{}); err != nil {
+			fmt.Fprintf(stderr, "encode proxy delays: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 
 	if jsonOutput {
@@ -1191,11 +1227,12 @@ func isDelaySkippedProxy(name string, groupNames map[string]bool) bool {
 	return groupNames[name]
 }
 
+const proxyDelayTestURL = "https://www.gstatic.com/generate_204"
+
 func runProxyDelay(name string, stdout io.Writer, stderr io.Writer, jsonOutput bool) int {
 	client := runtimeController()
-	const testURL = "http://www.gstatic.com/generate_204"
 	const timeoutMS = 5000
-	delay, err := client.TestProxyDelay(name, testURL, timeoutMS)
+	delay, err := client.TestProxyDelay(name, proxyDelayTestURL, timeoutMS)
 	if err != nil {
 		result := proxyDelayResult{Error: err.Error()}
 		if jsonOutput {
@@ -1850,7 +1887,7 @@ func runSubscriptionUpdate(stdout io.Writer, stderr io.Writer, jsonOutput bool) 
 		failed := false
 		failureSummary := ""
 		for i, p := range profiles {
-			probe := subscription.Probe(client, p.URL)
+			probe := subscription.Refresh(client, p.URL, p.SubscriptionUserAgent)
 			if probe.Selected == nil {
 				failed = true
 				if failureSummary == "" {
@@ -1941,6 +1978,7 @@ func runSubscriptionUpdate(stdout io.Writer, stderr io.Writer, jsonOutput bool) 
 			}
 			updatedAt := time.Now().UTC()
 			profiles[i].UpdatedAt = updatedAt
+			profiles[i].SubscriptionUserAgent = probe.Selected.UserAgent
 			if _, err := profile.SaveTraffic(runtimePaths.ProfilesDir, profiles[i], probe.Traffic, updatedAt); err != nil {
 				fmt.Fprintln(stderr, "流量信息未能缓存，可稍后刷新")
 			}
@@ -2140,7 +2178,7 @@ func runConfigGenerateForProfile(profileID string, stdout io.Writer, stderr io.W
 
 	client := updateHTTPClient()
 	defer client.CloseIdleConnections()
-	probe := subscription.Probe(client, target.URL)
+	probe := subscription.Refresh(client, target.URL, target.SubscriptionUserAgent)
 	if probe.Selected == nil {
 		fmt.Fprintf(stderr, "%s\n", probe.Message)
 		if probe.SuggestedFix != "" {
@@ -2203,6 +2241,7 @@ func runConfigGenerateForProfile(profileID string, stdout io.Writer, stderr io.W
 	for i := range profiles {
 		if profiles[i].ID == profileID {
 			profiles[i].UpdatedAt = time.Now().UTC()
+			profiles[i].SubscriptionUserAgent = probe.Selected.UserAgent
 		}
 	}
 	if err := profile.SaveAll(runtimePaths.ProfilesDir, profiles); err != nil {

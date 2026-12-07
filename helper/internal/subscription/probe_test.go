@@ -5,9 +5,43 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestRefreshReusesPreferredAgentAndFallsBackOnFailure(t *testing.T) {
+	const preferred = "Clash.Meta/1.18.0"
+	for _, available := range []bool{true, false} {
+		expectedAgent := preferred
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			agent := r.UserAgent()
+			if (agent == preferred && available) || agent == ProbeUserAgents[0] {
+				fmt.Fprint(w, validClashYAML("Node A"))
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+		}))
+		result := Refresh(server.Client(), server.URL, preferred)
+		server.Close()
+		want := []string{preferred}
+		if !available {
+			expectedAgent = ProbeUserAgents[0]
+			for _, agent := range ProbeUserAgents {
+				if agent != preferred {
+					want = append(want, agent)
+				}
+			}
+		}
+		var attempted []string
+		for _, attempt := range result.Attempts {
+			attempted = append(attempted, attempt.UserAgent)
+		}
+		if !slices.Equal(attempted, want) || result.Selected == nil || result.Selected.UserAgent != expectedAgent {
+			t.Fatalf("attempted %v, selected %+v; expected order %v", attempted, result.Selected, want)
+		}
+	}
+}
 
 func TestProbeSelectsLargestValidClashYAMLAcrossUserAgents(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
