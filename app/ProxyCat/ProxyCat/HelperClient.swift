@@ -65,16 +65,16 @@ private final class UpdateOutputReader: @unchecked Sendable {
     }
 }
 
-private final class TUNOutputReader {
+private final class CommandOutputReader {
     private var consumedLines = 0
 
-    func events(in data: Data) -> [TUNProgress] {
+    func events<Event: Decodable>(in data: Data, as type: Event.Type) -> [Event] {
         // Only complete NDJSON lines are observable while the child writes.
         let lines = data.split(separator: 10, omittingEmptySubsequences: false)
         let count = max(0, lines.count - 1)
         guard count > consumedLines else { return [] }
         defer { consumedLines = count }
-        return lines[consumedLines..<count].compactMap { try? JSONDecoder().decode(TUNProgress.self, from: Data($0)) }
+        return lines[consumedLines..<count].compactMap { try? JSONDecoder().decode(type, from: Data($0)) }
     }
 }
 
@@ -127,7 +127,7 @@ actor HelperClient {
     }
 
     private func runCommand(_ args: [String], duringShutdown: Bool = false, duringCampusDisconnect: Bool = false, allowFailureOutput: Bool = false,
-                            onTUNProgress: (@MainActor @Sendable (TUNProgress) -> Void)? = nil) async -> Result<Data, HelperError> {
+                            onOutput: ((Data) async -> Void)? = nil) async -> Result<Data, HelperError> {
         guard shutdownTask == nil || duringShutdown else {
             return .failure(.shuttingDown)
         }
@@ -217,12 +217,11 @@ actor HelperClient {
         defer { lifecycleCommands[id] = nil }
         // Keep regular output files (no pipe capacity deadlock) and observe the
         // small progress stream without blocking the actor or the main thread.
-        let reader = TUNOutputReader()
-        let progressTask = onTUNProgress.map { handler in
+        let progressTask = onOutput.map { handler in
             Task {
                 while !Task.isCancelled {
                     if let data = try? Data(contentsOf: outputURL) {
-                        for event in reader.events(in: data) { await handler(event) }
+                        await handler(data)
                     }
                     do { try await Task.sleep(nanoseconds: 150_000_000) }
                     catch { break }
@@ -231,8 +230,9 @@ actor HelperClient {
         }
         let result = await command.value
         progressTask?.cancel()
-        if case .success(let data) = result, let onTUNProgress {
-            for event in reader.events(in: data) { await onTUNProgress(event) }
+        await progressTask?.value
+        if case .success(let data) = result, let onOutput {
+            await onOutput(data)
         }
         return result
     }
@@ -354,7 +354,13 @@ actor HelperClient {
     }
 
     func setTUNEnabled(_ enabled: Bool, onProgress: (@MainActor @Sendable (TUNProgress) -> Void)? = nil) async -> Result<Void, HelperError> {
-        await runCommand(["tun", enabled ? "on" : "off", "--json"], onTUNProgress: onProgress).map { _ in () }
+        let reader = CommandOutputReader()
+        let onOutput: ((Data) async -> Void)? = onProgress.map { handler in
+            { data in
+                for event in reader.events(in: data, as: TUNProgress.self) { await handler(event) }
+            }
+        }
+        return await runCommand(["tun", enabled ? "on" : "off", "--json"], onOutput: onOutput).map { _ in () }
     }
 
     func uninstallTUNHelper() async -> Result<Void, HelperError> {
@@ -575,11 +581,22 @@ actor HelperClient {
         }
     }
 
-    func testProxyDelays() async -> Result<[String: ProxyDelayResult], HelperError> {
-        let result = await runCommand(["groups", "delay", "--json"])
+    func testProxyDelays(onProgress: @MainActor @Sendable @escaping ([String: ProxyDelayResult]) -> Void) async -> Result<[String: ProxyDelayResult], HelperError> {
+        let reader = CommandOutputReader()
+        let result = await runCommand(["groups", "delay", "--stream", "--json"]) { data in
+            for delays in reader.events(in: data, as: [String: ProxyDelayResult].self) where !delays.isEmpty {
+                await onProgress(delays)
+            }
+        }
         return result.flatMap { data in
             do {
-                let delays = try JSONDecoder().decode([String: ProxyDelayResult].self, from: data)
+                var delays: [String: ProxyDelayResult] = [:]
+                let lines = data.split(separator: 10)
+                guard !lines.isEmpty else { throw HelperError.executionFailed("No delay results") }
+                for line in lines {
+                    let batch = try JSONDecoder().decode([String: ProxyDelayResult].self, from: Data(line))
+                    delays.merge(batch) { _, latest in latest }
+                }
                 return .success(delays)
             } catch {
                 return .failure(.decodingFailed(error))

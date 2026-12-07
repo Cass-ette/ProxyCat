@@ -14,14 +14,15 @@ import (
 )
 
 type Profile struct {
-	ID               string                `json:"id"`
-	Name             string                `json:"name"`
-	URL              string                `json:"url"`
-	CreatedAt        time.Time             `json:"createdAt"`
-	UpdatedAt        time.Time             `json:"updatedAt"`
-	Active           bool                  `json:"active"`
-	Traffic          *subscription.Traffic `json:"traffic,omitempty"`
-	TrafficCheckedAt *time.Time            `json:"trafficCheckedAt,omitempty"`
+	ID                    string                `json:"id"`
+	Name                  string                `json:"name"`
+	URL                   string                `json:"url"`
+	CreatedAt             time.Time             `json:"createdAt"`
+	UpdatedAt             time.Time             `json:"updatedAt"`
+	SubscriptionUserAgent string                `json:"subscriptionUserAgent,omitempty"`
+	Active                bool                  `json:"active"`
+	Traffic               *subscription.Traffic `json:"traffic,omitempty"`
+	TrafficCheckedAt      *time.Time            `json:"trafficCheckedAt,omitempty"`
 }
 
 const indexFile = "profiles.json"

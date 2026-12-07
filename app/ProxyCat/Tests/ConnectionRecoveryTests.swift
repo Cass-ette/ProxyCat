@@ -214,6 +214,10 @@ private final class Fixture {
             'groups delay')
                 if [ -f "$fixture_dir/fail-delays" ]; then echo 'delay test unavailable' >&2; exit 8; fi
                 echo '{"Node A":{"delay":42}}'
+                if [ -f "$fixture_dir/hold-delays" ]; then
+                    while [ -f "$fixture_dir/hold-delays" ]; do sleep 0.02; done
+                    echo '{"Node B":{"delay":84}}'
+                fi
                 ;;
             'proxy-delay Auto') echo '{"delay":42}' ;;
             'proxy-delay Proxy') echo '{"delay":43}' ;;
@@ -351,6 +355,7 @@ struct ConnectionRecoveryTests {
         try await automaticNodeChangesExplainOnlyObservedFacts()
         try latencyStatesAreDistinct()
         try await failedBatchDelayTestClearsStaleResults()
+        try await batchDelayResultsAppearBeforeCompletion()
         try connectionRecordsKeepRouteEvidenceAndApplicationGroups()
         try connectionRecordsKeepBoundedRecentHistory()
         try await connectionObservationPreservesRecordsOnFailure()
@@ -363,7 +368,7 @@ struct ConnectionRecoveryTests {
         try await tunProgressArrivesBeforeTheCommandFinishes()
         try await menuBarTrafficWarningsPreserveConnectionColors()
         try await nodeNamesAreFormattedOnlyForDisplay()
-        print("Passed 75 connection, diagnostic, website, node, mode, TUN, menu bar, update and subscription traffic regression tests")
+        print("Passed 76 connection, diagnostic, website, node, mode, TUN, menu bar, update and subscription traffic regression tests")
     }
 
     static func trafficPresentationKeepsUnknownAndExhaustedStatesHonest() throws {
@@ -714,6 +719,22 @@ struct ConnectionRecoveryTests {
 
         try expect(fixture.viewModel.proxyDelays.isEmpty, "Failed batch tests must clear previous latency values")
         try expect(fixture.viewModel.lastError?.contains("Delay test failed") == true, "Keep the batch test error visible")
+    }
+
+    @MainActor
+    static func batchDelayResultsAppearBeforeCompletion() async throws {
+        let fixture = try Fixture()
+        try fixture.set("hold-delays")
+        let test = Task { await fixture.viewModel.testProxyDelays() }
+        defer { try? fixture.remove("hold-delays") }
+        for _ in 0..<100 where fixture.viewModel.proxyDelays["Node A"] == nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try expect(fixture.viewModel.isTestingDelays && fixture.viewModel.proxyDelays["Node A"]?.delay == 42,
+                   "The first measurement should appear before the batch exits")
+        try fixture.remove("hold-delays")
+        await test.value
+        try expect(fixture.viewModel.proxyDelays["Node B"]?.delay == 84, "The final result must include both measurements")
     }
 
     @MainActor

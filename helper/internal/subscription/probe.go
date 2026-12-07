@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -55,9 +56,27 @@ type ProbeAttempt struct {
 }
 
 func Probe(client HTTPClient, rawURL string) ProbeResult {
+	return probe(client, rawURL, "")
+}
+
+// Refresh reuses the last successful format negotiation when possible.
+func Refresh(client HTTPClient, rawURL, preferred string) ProbeResult {
+	return probe(client, rawURL, preferred)
+}
+
+func probe(client HTTPClient, rawURL, preferred string) ProbeResult {
 	result := ProbeResult{URL: redact.URL(rawURL)}
 
-	for _, userAgent := range ProbeUserAgents {
+	userAgents := ProbeUserAgents
+	if slices.Contains(ProbeUserAgents, preferred) {
+		userAgents = []string{preferred}
+		for _, agent := range ProbeUserAgents {
+			if agent != preferred {
+				userAgents = append(userAgents, agent)
+			}
+		}
+	}
+	for _, userAgent := range userAgents {
 		content, httpStatus, traffic, err := downloadForProbe(client, rawURL, userAgent)
 		attempt := classifyAttempt(userAgent, httpStatus, content, err)
 		result.Attempts = append(result.Attempts, attempt)
@@ -66,6 +85,9 @@ func Probe(client HTTPClient, rawURL string) ProbeResult {
 			result.Selected = &copyAttempt
 			result.SelectedContent = content
 			result.Traffic = traffic
+			if userAgent == preferred {
+				return result
+			}
 		}
 	}
 
