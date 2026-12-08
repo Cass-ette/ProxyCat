@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101512">
+  <meta name="description" content="无广告 IP 与网络出口检查。查看 IP 归属、ASN、网络类型和 AI 服务连通性。">
+  <title>Routecheck · IP 与网络出口检查</title>
+  <meta name="referrer" content="no-referrer">
+  <link rel="stylesheet" href="styles.css?v=3">
+  <script src="app.js?v=3" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Routecheck 首页">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>route<span>check</span></span>
+    </a>
+    <div class="topbar-meta">
+      <a href="https://github.com/Cass-ette/ProxyCat" target="_blank" rel="noreferrer">项目仓库 ↗</a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="intro-row">
+      <div>
+        <h1>公网出口检查</h1>
+      </div>
+      <div class="intro-aside">
+        <span class="aside-rule"></span>
+        <p>查看当前出口、网络归属和目标服务的连通情况。</p>
+      </div>
+    </section>
+
+    <form id="lookup-form" class="lookup" autocomplete="off">
+      <span class="lookup-icon" aria-hidden="true">⌕</span>
+      <label class="visually-hidden" for="ip-input">公网 IP 地址</label>
+      <input id="ip-input" name="ip" type="text" placeholder="输入 IPv4 或 IPv6" maxlength="253" spellcheck="false" autocapitalize="none">
+      <button id="my-ip" type="button" class="lookup-current">检查当前出口</button>
+      <button id="lookup-submit" type="submit" class="lookup-submit" aria-label="查询">
+        <span>检查</span><span aria-hidden="true">↗</span>
+      </button>
+    </form>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <section id="report" class="report" aria-live="polite">
+      <div class="report-main">
+        <article class="address-panel panel">
+          <div class="panel-head">
+            <span class="section-index">公网 IP</span>
+            <span id="address-family" class="family-label">—</span>
+          </div>
+          <div class="address-block">
+            <p id="ip-address" class="ip-address">待检测</p>
+            <button id="copy-ip" class="icon-button" type="button" title="复制 IP 地址" aria-label="复制 IP 地址" disabled>▢</button>
+          </div>
+          <div class="address-foot">
+            <div class="location-line"><span id="country-flag" class="flag">◎</span><span id="location">点击「检查当前出口」开始</span></div>
+            <span id="checked-at" class="timestamp">—</span>
+          </div>
+          <div class="address-bottom-rule"><span></span></div>
+        </article>
+
+        <article class="map-panel panel" aria-label="出口位置地图">
+          <div class="map-topline">
+            <span>IP 估算位置</span>
+            <span id="coordinates">—</span>
+          </div>
+          <div id="map" class="map" data-located="false" aria-label="基于 IP 位置的地图">
+            <div class="map-world">
+              <img src="world-map.webp" width="1080" height="540" alt="">
+              <span class="map-crosshair" aria-hidden="true"></span>
+            </div>
+            <div class="map-wash"></div>
+            <div class="map-corner map-corner-tl"></div><div class="map-corner map-corner-br"></div>
+            <div id="map-empty" class="map-empty">查询后显示估算位置</div>
+            <div class="map-attribution"><a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a></div>
+          </div>
+        </article>
+      </div>
+
+      <section class="identity-section">
+        <div class="section-title"><span class="section-index">网络归属</span><span class="source-tag" id="provider">—</span></div>
+        <div class="identity-grid">
+          <div class="identity-cell"><span>网络运营商</span><strong id="isp">—</strong></div>
+          <div class="identity-cell"><span>ASN</span><strong id="asn">—</strong><a id="asn-traffic" hidden target="_blank" rel="noreferrer">查看 ASN 流量 ↗</a></div>
+          <div class="identity-cell"><span>ASN 归属</span><strong id="asn-org">—</strong></div>
+          <div class="identity-cell"><span>网络类型</span><strong id="network-type">—</strong></div>
+          <div class="identity-cell"><span>时区</span><strong id="timezone">—</strong></div>
+        </div>
+      </section>
+
+      <section class="signal-section panel" aria-labelledby="risk-title">
+        <div class="section-title">
+          <h2 id="risk-title">IP 纯净度</h2>
+          <a class="text-button" href="#risk-help">判断说明</a>
+        </div>
+        <div class="risk-reading">
+          <div><strong id="risk-score">—</strong><span id="risk-unit" hidden>%</span></div>
+          <span id="risk-source">等待查询</span>
+        </div>
+        <div id="risk-scale" class="risk-scale" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <div class="risk-range"><span>低风险</span><span>高风险</span></div>
+        <h3>风险检测</h3>
+        <ul class="signal-grid" id="risk-flags"></ul>
+        <details id="risk-help">
+          <summary>怎么看分数？</summary>
+          <p>分数综合 IPQuery 风险信号和网络属性，范围为 0–100，越低表示当前证据下的风险越低。IPQuery 返回 0 只代表它没有命中列表风险，机房、移动网络等属性仍会计入分数。「未检测」表示没有对应数据。</p>
+        </details>
+      </section>
+
+      <section class="connectivity-section">
+        <div class="section-title"><span class="section-index">浏览器连通性</span><button id="test-connectivity" class="text-button" type="button">测试连通性 <span>↻</span></button></div>
+        <div class="connectivity-table" role="table" aria-label="服务连通性">
+          <div class="connectivity-row table-head" role="row"><span role="columnheader">目标</span><span role="columnheader">测试类型</span><span role="columnheader">结果</span><span role="columnheader">耗时</span></div>
+          <div id="service-rows"></div>
+        </div>
+        <p class="connectivity-note">测试会向下列服务发起请求，并使用当前浏览器线路。浏览器可能隐藏 HTTP 状态，账号、配额和地区资格需在对应服务中确认。</p>
+      </section>
+
+      <footer class="report-footer">
+        <p><span class="privacy-mark">◈</span> 页面不保存查询历史。查询会把公网 IP 交给 <a href="https://ipwho.is/" target="_blank" rel="noreferrer">ipwho.is</a>，失败时使用 IPinfo。查询也会把该 IP 交给 IPQuery 获取风险评分。</p>
+        <a href="https://github.com/Cass-ette/ProxyCat" target="_blank" rel="noreferrer" class="source-link">项目仓库 ↗</a>
+      </footer>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
